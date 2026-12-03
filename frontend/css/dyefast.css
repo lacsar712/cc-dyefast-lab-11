@@ -115,7 +115,35 @@ table.data th, table.data td {
   gap: 0.7rem;
 }
 .login-card form { display: flex; flex-direction: column; gap: 0.65rem; }
+/* df-f11 · 点收灯 / 晒样详情条 / 跨表联读板 */
+.lamp {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  padding: 0.28rem 0.7rem; border-radius: 999px;
+  border: 1px solid var(--line); background: #0f1722;
+  font-size: 0.85rem; font-weight: 600; white-space: nowrap;
+}
+.lamp-dot {
+  width: 0.7rem; height: 0.7rem; border-radius: 50%;
+  background: #5a6b7d; box-shadow: 0 0 0 3px rgba(90,107,125,0.18);
+}
+.lamp-green { border-color: rgba(111,191,115,0.6); color: var(--ok); }
+.lamp-green .lamp-dot { background: var(--ok); box-shadow: 0 0 8px rgba(111,191,115,0.9); }
+.lamp-red { border-color: rgba(224,112,112,0.65); color: var(--bad); }
+.lamp-red .lamp-dot { background: var(--bad); box-shadow: 0 0 8px rgba(224,112,112,0.9); }
+.lamp-off { color: var(--muted); }
+.detail-bar {
+  border: 1px solid var(--line); background: #0f1722; border-radius: 6px;
+  padding: 0.6rem 0.75rem; font-size: 0.9rem; line-height: 1.55; margin: 0.55rem 0;
+}
+.detail-idle { color: var(--muted); }
+.detail-ok { border-color: rgba(111,191,115,0.55); background: rgba(111,191,115,0.08); color: #cfeedd; }
+.detail-bad { border-color: var(--bad); background: #3a2420; color: #ffd0c0; }
+.board-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-top: 0.5rem; }
+.board-col { background: #0f1722; border: 1px solid var(--line); border-radius: 6px; padding: 0.55rem 0.7rem; }
+.board-col h3 { margin: 0 0 0.4rem; font-size: 0.88rem; color: var(--accent); }
+.board-col ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; font-size: 0.85rem; }
 @media (max-width: 800px) {
+  .board-grid { grid-template-columns: 1fr; }
   .loom-shell { grid-template-columns: 1fr; }
   .loom-rail { position: relative; height: auto; }
 }

@@ -57,6 +57,188 @@ def light_ok(lot_no: str) -> bool:
     l = latest_light(lot_no)
     return bool(l and l.get("status") == "达标")
 
+# ---------------------------------------------------------------------------
+# df-f11 · 日晒开窗联读锁（跨表联剔：cloth_lot 点收态 × light_fast/light_window）
+# 本切口只挡「待点收坯布开日晒窗」；不叠加工序链上的配方/轧染闸。
+# ---------------------------------------------------------------------------
+
+LIGHT_WINDOW_ACTIVE = "日晒中"
+LIGHT_WINDOW_CLOSED = "已关窗"
+
+
+def latest_active_light_window(lot_no: str) -> dict[str, Any] | None:
+    return _one(
+        "SELECT * FROM light_window WHERE lot_no=? AND status=? "
+        "ORDER BY id DESC LIMIT 1",
+        (lot_no, LIGHT_WINDOW_ACTIVE),
+    )
+
+
+def light_receipt_gate(lot_no: str) -> dict[str, Any]:
+    """联读锁第一闸：只认 cloth_svc 点收灯。待点收/不存在一律拒，且不给写口让路。"""
+    from services.cloth_svc import receipt_lamp
+
+    lamp = receipt_lamp(lot_no)
+    if not lamp.get("found"):
+        return {
+            "ok": False,
+            "code": "cloth_missing",
+            "reason": lamp["reason"],
+            "lamp": lamp,
+        }
+    if not lamp.get("can_open_light"):
+        return {
+            "ok": False,
+            "code": "pending_receipt",
+            "reason": lamp["reason"],
+            "lamp": lamp,
+        }
+    return {"ok": True, "code": "ok", "reason": "", "lamp": lamp}
+
+
+def light_window_gate(lot_no: str) -> dict[str, Any]:
+    """开窗总闸 = 点收联读锁 + 同窗单份锁（现行窗不得叠成双份）。"""
+    receipt = light_receipt_gate(lot_no)
+    if not receipt["ok"]:
+        return {**receipt, "active_window": None}
+    active = latest_active_light_window(lot_no)
+    if active:
+        return {
+            "ok": False,
+            "code": "window_already_open",
+            "reason": (
+                f"日晒窗 {active.get('window_no')}（{lot_no}）仍在「日晒中」，"
+                "同窗现行记录禁止叠开第二份"
+            ),
+            "lamp": receipt["lamp"],
+            "active_window": active,
+        }
+    return {
+        "ok": True,
+        "code": "ok",
+        "reason": "",
+        "lamp": receipt["lamp"],
+        "active_window": None,
+    }
+
+
+def light_joint_board() -> dict[str, Any]:
+    """日晒栏联读读模型：以 cloth_lot 点收态为基表跨表联剔。
+
+    - ready_collection：仅「已点收」批，附最新日晒测次与现行窗（日晒栏唯一可晒集合）；
+    - pending_excluded：「待点收」批全部剔出，即使存在误写的 light_fast 也只作剔除留痕；
+    - windows：日晒窗账册（日晒中/已关窗分开列，不与测次叠两套）；
+    - stray_light：有日晒测次但坯布批缺失的孤儿记录，供账册核对。
+    """
+    with connect() as conn:
+        cloths = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM cloth_lot ORDER BY id DESC").fetchall()
+        ]
+        lights = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM light_fast ORDER BY id DESC").fetchall()
+        ]
+        windows = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM light_window ORDER BY id DESC").fetchall()
+        ]
+
+    latest_light_by_lot: dict[str, dict[str, Any]] = {}
+    for row in lights:  # 已按 id DESC，首条即最新
+        latest_light_by_lot.setdefault(str(row.get("lot_no")), row)
+    active_window_by_lot: dict[str, dict[str, Any]] = {}
+    closed_windows_by_lot: dict[str, list[dict[str, Any]]] = {}
+    for row in windows:
+        lot = str(row.get("lot_no"))
+        if row.get("status") == LIGHT_WINDOW_ACTIVE:
+            active_window_by_lot.setdefault(lot, row)
+        else:
+            closed_windows_by_lot.setdefault(lot, []).append(row)
+
+    ready_collection: list[dict[str, Any]] = []
+    pending_excluded: list[dict[str, Any]] = []
+    known_lots: set[str] = set()
+    for cloth in cloths:
+        lot = str(cloth["lot_no"])
+        known_lots.add(lot)
+        base = {
+            "lot_no": lot,
+            "cloth_status": cloth.get("status"),
+            "fabric": cloth.get("fabric"),
+            "latest_light": latest_light_by_lot.get(lot),
+            "active_window": active_window_by_lot.get(lot),
+            "closed_windows": closed_windows_by_lot.get(lot, []),
+        }
+        if cloth.get("status") == "已点收":
+            ready_collection.append(base)
+        else:
+            from services.cloth_svc import receipt_lamp
+
+            lamp = receipt_lamp(lot)
+            pending_excluded.append({**base, "lamp": lamp, "reason": lamp["reason"]})
+
+    stray_light = [
+        row for lot, row in latest_light_by_lot.items() if lot not in known_lots
+    ]
+    return {
+        "ready_collection": ready_collection,
+        "pending_excluded": pending_excluded,
+        "windows": windows,
+        "active_windows": list(active_window_by_lot.values()),
+        "closed_windows": [
+            w for ws in closed_windows_by_lot.values() for w in ws
+        ],
+        "stray_light": stray_light,
+        "rule": "日晒栏只读已点收集合；待点收跨表联剔，不得涂成可晒；窗账与测次不叠两套。",
+    }
+
+
+def light_ready_lots() -> list[str]:
+    """日晒可晒集合（仅已点收批），供各写口/验收脚本对位。"""
+    return [row["lot_no"] for row in light_joint_board()["ready_collection"]]
+
+
+def light_detail(lot_no: str) -> dict[str, Any]:
+    """晒样详情条聚合：点收灯 + 联读锁裁决 + 坯布态 + 最新测次 + 现行窗。
+
+    语义拆分：待点收/批号不存在 = 硬拒（refusal 非空，红条）；
+    已点收且已有现行窗 = window_active（绿条展示现行窗，不算拒因）；
+    已点收无现行窗 = ready（可开窗）。
+    """
+    gate = light_window_gate(lot_no)
+    hard_deny = gate["code"] in ("pending_receipt", "cloth_missing")
+    active = gate.get("active_window")
+    if hard_deny:
+        state = "denied"
+        refusal = gate["reason"]
+        notice = ""
+    elif active:
+        state = "window_active"
+        refusal = ""
+        notice = gate["reason"]  # 同窗单份锁提示，供重复开窗时对位
+    else:
+        state = "ready"
+        refusal = ""
+        notice = ""
+    return {
+        "lot_no": lot_no,
+        "state": state,
+        "lamp": gate.get("lamp"),
+        "gate": {
+            "ok": gate["ok"],
+            "code": gate["code"],
+            "reason": gate["reason"],
+        },
+        "refusal": refusal,
+        "notice": notice,
+        "cloth": latest_cloth(lot_no),
+        "latest_light": latest_light(lot_no),
+        "active_window": active,
+        "board_rule": "待点收禁测日晒；拒因钉在晒样详情条；同窗现行禁叠双份。",
+    }
+
+
 def grade_pass(lot_no: str) -> bool:
     g = latest_grade(lot_no)
     return bool(g and g.get("status") == "已判" and g.get("rank") in ("A级", "B级"))

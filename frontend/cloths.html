@@ -11,10 +11,28 @@
   <main class="loom-main">
     <header class="loom-head">
       <h1>坯布入厂</h1>
-      <p class="muted">坯布入厂批；待点收不得挂配方</p>
+      <p class="muted">坯布入厂批；待点收不得挂配方、不得开日晒窗</p>
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+
+    <section class="card" id="receipt-lamp-card">
+      <div class="card-head">
+        <h2>坯布点收灯（日晒联锁 · df-f11）</h2>
+        <span id="receipt-lamp" class="lamp lamp-off"><span class="lamp-dot"></span><span class="lamp-text">灯未读</span></span>
+      </div>
+      <div class="row">
+        <label>坯布批号
+          <input id="receipt-lot" type="text" value="LOT-朱红12" placeholder="例如 LOT-朱红12" />
+        </label>
+        <button type="button" id="btn-receipt-lamp">读点收灯</button>
+      </div>
+      <div id="receipt-detail-bar" class="detail-bar detail-idle" role="status" aria-live="polite">
+        点收灯只认 cloth_lot 最新态：已点收 → 绿灯，日晒席可开窗；待点收 → 红灯，日晒开窗联读锁必拒。
+      </div>
+      <p class="muted">巡检锁定 LOT-朱红12：种子态为「待点收 / 湿重未核」，点收完成前日晒侧只许看拒因。</p>
+    </section>
+
     <section class="card">
       <div class="card-head"><h2>在机数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>

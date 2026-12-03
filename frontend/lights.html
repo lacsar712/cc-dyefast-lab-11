@@ -11,12 +11,34 @@
   <main class="loom-main">
     <header class="loom-head">
       <h1>日晒牢度</h1>
-      <p class="muted">日晒小时与等级；未测阻断判级</p>
+      <p class="muted">日晒小时与等级；待点收坯布禁测日晒，未测阻断判级</p>
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+
+    <section class="card" id="light-window-card">
+      <div class="card-head">
+        <h2>晒样开窗 · 点收联锁（df-f11）</h2>
+        <span id="light-lamp" class="lamp lamp-off"><span class="lamp-dot"></span><span class="lamp-text">灯未读</span></span>
+      </div>
+      <div class="row">
+        <label>坯布批号
+          <input id="window-lot" type="text" value="LOT-朱红12" placeholder="例如 LOT-朱红12" />
+        </label>
+        <button type="button" id="btn-readiness">读灯 / 看拒因</button>
+        <button type="button" id="btn-open-window">点开日晒窗</button>
+      </div>
+      <div id="light-detail-bar" class="detail-bar detail-idle" role="status" aria-live="polite">
+        尚未读灯：确认坯布点收态后再开窗；LOT-朱红12 若仍待点收，开窗将被联读锁拒回，拒因钉在此条。
+      </div>
+      <div id="light-board" class="board-grid">
+        <p class="muted">联读板加载中…</p>
+      </div>
+      <p class="muted">联锁口径：日晒栏只读「已点收」集合并把待点收跨表剔出；拒回不写测次、计数不涨、坯布保持待点收；同一批现行日晒窗只许一份，并发不叠双份。</p>
+    </section>
+
     <section class="card">
-      <div class="card-head"><h2>在机数据</h2><button type="button" id="btn-refresh">刷新</button></div>
+      <div class="card-head"><h2>在机数据（日晒测次正式列）</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
     </section>
     <section class="card">

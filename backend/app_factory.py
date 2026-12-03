@@ -77,18 +77,22 @@ def _body(req: falcon.Request) -> dict[str, Any]:
 def _user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
     u = read_session(req).get("user")
     if not u:
-        _json(resp, {"detail": "未登录"}, 401)
-        resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_401, description="未登录")
+        # Falcon 3 的 HTTPStatus 只接受 text/body；用 JSON 文本保住 {"detail": ...} 契约，
+        # 避免旧写法传 description 触发 TypeError 反成 500。
+        raise falcon.HTTPStatus(
+            falcon.HTTP_401,
+            text=json.dumps({"detail": "未登录"}, ensure_ascii=False),
+        )
     return u
 
 
 def _write_user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
     u = _user(req, resp)
     if not can_write(u.get("role", "")):
-        _json(resp, {"detail": "观察员只读"}, 403)
-        resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_403, description="观察员只读")
+        raise falcon.HTTPStatus(
+            falcon.HTTP_403,
+            text=json.dumps({"detail": "观察员只读"}, ensure_ascii=False),
+        )
     return u
 
 
@@ -235,6 +239,66 @@ class StatusResource:
         _json(resp, {"ok": True, "item": item})
 
 
+class LightWindowOpenResource:
+    """df-f11 晒样席开窗：服务端再过点收联读锁 + 同窗单份锁。"""
+
+    def on_post(self, req: falcon.Request, resp: falcon.Response) -> None:
+        u = _write_user(req, resp)
+        data = _body(req)
+        lot_no = str(data.get("lot_no") or "").strip()
+        if not lot_no:
+            _json(resp, {"detail": "lot_no不能为空"}, 400)
+            return
+        window_no = data.get("window_no")
+        try:
+            window = light_svc.open_window(
+                lot_no,
+                u["username"],
+                window_no=str(window_no).strip() if window_no else None,
+                note=str(data.get("note") or ""),
+            )
+        except ValueError as exc:
+            _json(
+                resp,
+                {
+                    "detail": str(exc),
+                    "code": getattr(exc, "code", "light_denied"),
+                    "lot_no": lot_no,
+                },
+                400,
+            )
+            return
+        _json(resp, {"ok": True, "window": window, "detail": dye_gate.light_detail(lot_no)})
+
+
+class LightReadinessResource:
+    """日晒齐套灯/晒样详情条数据源：点收灯 + 联读裁决 + 现行窗。"""
+
+    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
+        _user(req, resp)
+        lot_no = (req.get_param("lot_no") or "").strip()
+        if not lot_no:
+            _json(resp, {"detail": "lot_no不能为空"}, 400)
+            return
+        _json(resp, dye_gate.light_detail(lot_no))
+
+
+class LightBoardResource:
+    """日晒栏跨表联读板：已点收可晒集合 vs 待点收剔出集合。"""
+
+    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
+        _user(req, resp)
+        _json(resp, dye_gate.light_joint_board())
+
+
+class ClothLampResource:
+    """cloth_svc 点收灯：坯布入厂页与日晒页共用同一灯语。"""
+
+    def on_get(self, req: falcon.Request, resp: falcon.Response, lot_no: str) -> None:
+        _user(req, resp)
+        _json(resp, {"lot_no": lot_no, "lamp": cloth_svc.receipt_lamp(lot_no)})
+
+
 def create_app() -> falcon.App:
     app = falcon.App()
     page = PageResource()
@@ -256,6 +320,13 @@ def create_app() -> falcon.App:
         app.add_route(f"/api/{name}", crud)
         app.add_route(f"/api/{name}/search", crud)
         app.add_route(f"/api/{name}/{{item_id}}/status", StatusResource(svc))
+    # df-f11 · 待点收坯布禁测日晒：开窗锁 / 齐套灯 / 跨表联读板 / 点收灯
+    light_open = LightWindowOpenResource()
+    app.add_route("/api/lights/window/open", light_open)
+    app.add_route("/api/lights/open", light_open)
+    app.add_route("/api/lights/readiness", LightReadinessResource())
+    app.add_route("/api/lights/board", LightBoardResource())
+    app.add_route("/api/cloths/lamp/{lot_no}", ClothLampResource())
     # Falcon 3.1 无 path 转换器；静态目录直接挂到前端根（css/js）
     app.add_static_route("/static", str(FRONTEND.resolve()))
     return app

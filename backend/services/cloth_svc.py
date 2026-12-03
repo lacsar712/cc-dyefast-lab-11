@@ -19,6 +19,88 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     return dict(r) if r else None
 
 
+PENDING_STATUS = "待点收"
+RECEIVED_STATUS = "已点收"
+
+
+def get_by_lot(lot_no: str) -> dict[str, Any] | None:
+    """按批号取最新一条坯布批（同一批号可能多次入厂时以最新为准）。"""
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT * FROM cloth_lot WHERE lot_no=? ORDER BY id DESC LIMIT 1",
+            (lot_no,),
+        ).fetchone()
+    return dict(r) if r else None
+
+
+def receipt_lamp(lot_no: str) -> dict[str, Any]:
+    """cloth_svc 点收灯：日晒席开窗前的坯布点收状态灯。
+
+    只认 cloth_lot 最新态：已点收→绿灯可开日晒窗；待点收→红灯禁测日晒；
+    批号不存在→灭灯。灯语与拒因供 light_svc 开窗锁、dye_gate 联读锁、
+    前端晒样详情条共用同一份事实，不得各涂各的颜色。
+    """
+    lot_no = str(lot_no or "").strip()
+    cloth = get_by_lot(lot_no)
+    if not cloth:
+        return {
+            "lot_no": lot_no,
+            "found": False,
+            "received": False,
+            "status": None,
+            "lamp": "off",
+            "tone": "muted",
+            "can_open_light": False,
+            "label": "坯布批号不存在",
+            "reason": f"坯布批号「{lot_no}」不存在，点收灯无法点亮",
+        }
+    status = str(cloth.get("status") or PENDING_STATUS)
+    if status == RECEIVED_STATUS:
+        return {
+            "lot_no": lot_no,
+            "found": True,
+            "received": True,
+            "status": status,
+            "lamp": "green",
+            "tone": "st-ok",
+            "can_open_light": True,
+            "label": "已点收 · 可开日晒窗",
+            "reason": "",
+        }
+    return {
+        "lot_no": lot_no,
+        "found": True,
+        "received": False,
+        "status": status,
+        "lamp": "red",
+        "tone": "st-bad",
+        "can_open_light": False,
+        "label": "待点收 · 禁测日晒",
+        "reason": f"坯布「{lot_no}」仍为待点收（{status}），点收灯未绿，禁止开日晒窗",
+    }
+
+
+def received_lot_nos() -> list[str]:
+    """已点收集合：日晒栏只读这个集合，待点收一律剔除。"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT lot_no FROM cloth_lot WHERE status=? GROUP BY lot_no "
+            "ORDER BY MAX(id) DESC",
+            (RECEIVED_STATUS,),
+        ).fetchall()
+    return [str(r["lot_no"]) for r in rows]
+
+
+def pending_lot_nos() -> list[str]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT lot_no FROM cloth_lot WHERE status=? GROUP BY lot_no "
+            "ORDER BY MAX(id) DESC",
+            (PENDING_STATUS,),
+        ).fetchall()
+    return [str(r["lot_no"]) for r in rows]
+
+
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", '待点收')

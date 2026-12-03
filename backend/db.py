@@ -12,6 +12,15 @@ from typing import Any, Iterator
 DATA_DIR = Path(os.environ.get("DYEFAST_DATA", "/data"))
 DB_PATH = DATA_DIR / "dyefast.sqlite3"
 
+
+def data_dir() -> Path:
+    """运行期解析数据目录（测试 monkeypatch DYEFAST_DATA 后即时生效）。"""
+    return Path(os.environ.get("DYEFAST_DATA", "/data"))
+
+
+def db_path() -> Path:
+    return data_dir() / "dyefast.sqlite3"
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS cloth_lot (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,6 +91,21 @@ CREATE TABLE IF NOT EXISTS light_fast (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS light_window (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    window_no TEXT NOT NULL UNIQUE,
+    lot_no TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'system',
+    status TEXT NOT NULL DEFAULT '日晒中',
+    reason TEXT NOT NULL DEFAULT '',
+    note TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_light_window_active
+    ON light_window(lot_no) WHERE status = '日晒中';
 CREATE TABLE IF NOT EXISTS delta_grade (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     grade_no TEXT NOT NULL UNIQUE,
@@ -118,22 +142,22 @@ CREATE TABLE IF NOT EXISTS audit_trail (
 
 BUSINESS_TABLES = (
     "cloth_lot", "dye_recipe", "pad_run", "wash_fast", "rub_fast",
-    "light_fast", "delta_grade", "shade_card",
+    "light_fast", "light_window", "delta_grade", "shade_card",
 )
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def ensure_db() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    data_dir().mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path()) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
     ensure_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(db_path())
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -169,7 +193,7 @@ def recent_audit(limit: int = 30) -> list[dict[str, Any]]:
 def health_snapshot() -> dict[str, Any]:
     return {
         "ok": True,
-        "db": str(DB_PATH),
+        "db": str(db_path()),
         "counts": {t: count_table(t) for t in BUSINESS_TABLES},
         "hist": {t: table_status_histogram(t) for t in BUSINESS_TABLES},
         "chain": "cloth→recipe→pad→wash/rub/light→grade→card",
